@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 
 interface LobbyPlayer {
@@ -26,9 +26,16 @@ export default function LobbyPage() {
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [myToken, setMyToken] = useState<string | null>(null);
+  const [joinName, setJoinName] = useState('');
+  const [joining, setJoining] = useState(false);
 
   const token = () =>
     typeof window === 'undefined' ? '' : (localStorage.getItem(`chinchon_token_${code}`) ?? '');
+
+  useEffect(() => {
+    setMyToken(token());
+  }, [code]);
 
   const refresh = useCallback(async () => {
     if (!code || !token()) return;
@@ -70,6 +77,33 @@ export default function LobbyPage() {
     setTimeout(() => setCopied(false), 2500);
   };
 
+  const join = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!joinName.trim()) {
+      setError('Escribe tu nombre para entrar a la sala.');
+      return;
+    }
+    setJoining(true);
+    try {
+      const res = await fetch('/api/rooms/join', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code, name: joinName.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? 'No se pudo entrar a la sala.');
+      localStorage.setItem(`chinchon_player_${code}`, data.playerId);
+      localStorage.setItem(`chinchon_token_${code}`, data.token);
+      setMyToken(data.token);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo entrar a la sala.');
+    } finally {
+      setJoining(false);
+    }
+  };
+
   const start = async () => {
     setStarting(true);
     try {
@@ -107,7 +141,33 @@ export default function LobbyPage() {
           <p className="mt-4 rounded-xl bg-rose-950/80 px-3 py-2 text-xs text-rose-200">{error}</p>
         )}
 
-        {lobby && (
+        {!myToken ? (
+          <form onSubmit={join} className="mt-6 space-y-4">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-emerald-200">
+                Tu nombre
+              </label>
+              <input
+                type="text"
+                maxLength={20}
+                placeholder="Ej. Rosi"
+                value={joinName}
+                onChange={(e) => setJoinName(e.target.value)}
+                className="w-full rounded-xl border border-emerald-700 bg-emerald-950/80 px-3.5 py-2.5 text-sm text-white placeholder-emerald-400/50 focus:border-amber-400 focus:outline-none"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={joining}
+              className="w-full rounded-xl bg-amber-400 py-3 text-sm font-extrabold text-stone-950 disabled:opacity-50"
+            >
+              {joining ? 'Entrando...' : 'Unirse a esta sala'}
+            </button>
+            <p className="text-center text-[11px] text-emerald-200/70">
+              Escribe tu nombre para tomar asiento en esta mesa privada.
+            </p>
+          </form>
+        ) : lobby ? (
           <>
             <div className="mt-6">
               <h2 className="mb-2 text-xs font-bold uppercase tracking-wide text-emerald-300">
@@ -160,6 +220,8 @@ export default function LobbyPage() {
               </p>
             )}
           </>
+        ) : (
+          <p className="mt-6 text-center text-xs text-emerald-200/70">Cargando la sala...</p>
         )}
       </div>
     </div>
