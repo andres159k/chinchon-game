@@ -14,6 +14,17 @@ import type {
   ViewResult,
 } from '@/lib/chinchon-engine/types';
 
+let broadcastClient: ReturnType<typeof createClient> | null = null;
+
+function getBroadcastClient(url: string, publishableKey: string) {
+  if (!broadcastClient) {
+    broadcastClient = createClient(url, publishableKey, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    });
+  }
+  return broadcastClient;
+}
+
 export default function MesaPage() {
   const params = useParams<{ code: string }>();
   const code = (params.code ?? '').toUpperCase();
@@ -51,7 +62,7 @@ export default function MesaPage() {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
     if (!url || !anon || !code) return;
-    const supabase = createClient(url, anon);
+    const supabase = getBroadcastClient(url, anon);
     const channel = supabase
       .channel(`room:${code}`)
       .on('broadcast', { event: 'game_updated' }, () => void refresh())
