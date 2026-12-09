@@ -10,6 +10,7 @@ const VALID_TYPES = new Set([
   'RESCUE_MONO',
   'DISCARD',
   'CLOSE',
+  'AUTO_PASS',
 ]);
 
 export async function POST(req: Request) {

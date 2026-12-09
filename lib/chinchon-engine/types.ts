@@ -47,6 +47,12 @@ export interface ValidationResult {
   reason?: string;
 }
 
+/**
+ * En cada ronda, todas las cartas de ese rango son comodines adicionales
+ * (ronda 1 → A, ronda 2 → 2, ... ronda 13 → K), además de los monos normales.
+ */
+export type WildRank = Rank;
+
 export interface PlayerState {
   id: string;
   name: string;
@@ -100,6 +106,19 @@ export interface GameState {
   players: PlayerState[];
   history: RoundHistoryEntry[];
   winnerIds: string[];
+  /** Momento en que empezó el turno actual (para el recordatorio de 5 s). */
+  turnStartedAt: number;
+  /** Últimos eventos emitidos, para que todos los clientes escuchen lo mismo. */
+  recentEvents: string[];
+  lastEventAt: number;
+  eventLog: GameEventEntry[];
+}
+
+export interface GameEventEntry {
+  at: number;
+  playerId: string;
+  text: string;
+  events: string[];
 }
 
 export type IncomingAction =
@@ -113,7 +132,8 @@ export type IncomingAction =
       monoCardId: string;
     }
   | { type: 'DISCARD'; cardId: string }
-  | { type: 'CLOSE' };
+  | { type: 'CLOSE' }
+  | { type: 'AUTO_PASS' };
 
 export interface ActionResult<T = GameState> {
   ok: boolean;
@@ -135,6 +155,13 @@ export interface PublicPlayer {
 
 export interface GameView {
   roomCode: string;
+  /** Rango que es comodín en esta ronda (A=1 … K=13). */
+  wildRank: WildRank;
+  turnStartedAt: number;
+  serverNow: number;
+  recentEvents: string[];
+  lastEventAt: number;
+  eventLog: GameEventEntry[];
   roundNumber: number;
   maxRounds: number;
   startingPlayerIndex: number;

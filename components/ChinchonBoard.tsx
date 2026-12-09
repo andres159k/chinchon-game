@@ -1,518 +1,474 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import type {
-  Card,
-  GameView,
-  MeldCard,
-  MeldSubmission,
-  MeldType,
-  PlayerState,
-  Rank,
-  Suit,
-  TableMeld,
-} from '@/lib/chinchon-engine/types';
-import { RANKS, SUITS } from '@/lib/chinchon-engine/validation';
+import React, { useEffect, useState } from 'react';
+import type { Card, GameView, MeldSubmission, PlayerState, Rank, TableMeld } from '@/lib/chinchon-engine/types';
+import type { BoardSettings } from '@/components/GameSettingsModal';
 import { TopHud } from './TopHud';
+import {
+  canTrade,
+  describeMeld,
+  describeSelection,
+  findRescueTargets,
+  isWild,
+  planMelds,
+  rankLabel,
+  SUIT_SYMBOL,
+} from '@/lib/chinchon-engine/validation';
 
 interface ChinchonBoardProps {
   game: GameView;
   me: PlayerState;
   latestEvents?: string[];
+  settings: BoardSettings;
   onDraw: (source: 'draw' | 'burro') => void;
-  onPlay: (submission: MeldSubmission) => void;
+  onPlay: (submissions: MeldSubmission[]) => void;
   onTradeOrRescue: (card: Card, meld: TableMeld) => void;
   onDiscard: (card: Card) => void;
   onOpenScoreTable: () => void;
-}
-
-const suitSymbol = (suit?: Suit): string => {
-  switch (suit) {
-    case 'hearts':
-      return '♥';
-    case 'diamonds':
-      return '♦';
-    case 'clubs':
-      return '♣';
-    case 'spades':
-      return '♠';
-    default:
-      return '';
-  }
-};
-
-const suitColor = (suit?: Suit): string =>
-  suit === 'hearts' || suit === 'diamonds' ? 'text-red-600' : 'text-slate-900';
-
-/** Solo ayuda visual: el objeto Card original nunca se modifica. */
-const rankLabel = (rank?: Rank): string => {
-  if (rank === 1) return 'A';
-  if (rank === 11) return 'J';
-  if (rank === 12) return 'Q';
-  if (rank === 13) return 'K';
-  return rank ? String(rank) : '?';
-};
-
-const cardLabel = (card: Card): string =>
-  card.isMono ? 'MONO' : `${rankLabel(card.rank)}${suitSymbol(card.suit)}`;
-
-interface PlayingCardProps {
-  card: Card | MeldCard;
-  selected?: boolean;
-  compact?: boolean;
-  onClick?: () => void;
-  disabled?: boolean;
-}
-
-function PlayingCard({ card, selected = false, compact = false, onClick, disabled }: PlayingCardProps) {
-  const size = compact ? 'h-16 w-11' : 'h-24 w-16 sm:h-28 sm:w-20';
-  const assigned = card.isMono && 'monoAs' in card ? card.monoAs : undefined;
-
-  const face = card.isMono ? (
-    <div className="relative flex h-full w-full flex-col items-center justify-center rounded-lg bg-gradient-to-br from-amber-50 via-yellow-200 to-amber-400 text-amber-900 shadow-lg ring-1 ring-black/10">
-      <span className={compact ? 'text-base leading-none' : 'text-2xl leading-none'}>★</span>
-      <span className="text-[8px] font-black tracking-widest">MONO</span>
-      {assigned && (
-        <span className="absolute bottom-0.5 rounded bg-amber-900/80 px-1 text-[8px] font-bold leading-tight text-white">
-          {rankLabel(assigned.rank)}
-          {suitSymbol(assigned.suit)}
-        </span>
-      )}
-    </div>
-  ) : (
-    <div
-      className={`flex h-full w-full flex-col items-center justify-center rounded-lg bg-white shadow-lg ring-1 ring-black/10 ${suitColor(card.suit)}`}
-    >
-      <span className={`${compact ? 'text-sm' : 'text-lg'} font-black leading-none`}>
-        {rankLabel(card.rank)}
-      </span>
-      <span className={`${compact ? 'text-base' : 'text-xl'} leading-none`}>
-        {suitSymbol(card.suit)}
-      </span>
-    </div>
-  );
-
-  if (!onClick) {
-    return <div className={`${size} shrink-0 ${selected ? '-translate-y-2' : ''}`}>{face}</div>;
-  }
-
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      aria-pressed={selected}
-      aria-label={cardLabel(card)}
-      className={`${size} shrink-0 rounded-lg transition-all duration-150 active:scale-95 disabled:cursor-not-allowed disabled:opacity-60 ${
-        selected
-          ? 'z-10 -translate-y-3 scale-105 shadow-2xl ring-4 ring-yellow-300'
-          : 'hover:-translate-y-1 hover:shadow-xl'
-      }`}
-    >
-      {face}
-    </button>
-  );
+  onOpenSettings: () => void;
+  elapsedMs: number;
+  onAutoPass: () => void;
 }
 
 export function ChinchonBoard({
   game,
   me,
   latestEvents = [],
+  settings,
   onDraw,
   onPlay,
   onTradeOrRescue,
   onDiscard,
   onOpenScoreTable,
+  onOpenSettings,
+  elapsedMs,
+  onAutoPass,
 }: ChinchonBoardProps) {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [pendingType, setPendingType] = useState<MeldType | null>(null);
-  const [declaredRank, setDeclaredRank] = useState<Rank>(7);
-  const [declaredSuit, setDeclaredSuit] = useState<Suit>('hearts');
-  const [declaredStartRank, setDeclaredStartRank] = useState<Rank>(1);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [orderedHand, setOrderedHand] = useState<Card[]>(me.hand);
+  const [draggedCardId, setDraggedCardId] = useState<string | null>(null);
 
-  // Si la mano cambia (descartes, bajadas), quita selecciones que ya no existen.
+  // Sincronizar orderedHand con me.hand preservando reordenamientos
   useEffect(() => {
-    setSelectedIds((prev) => {
-      const valid = prev.filter((id) => me.hand.some((card) => card.id === id));
-      return valid.length === prev.length ? prev : valid;
+    setOrderedHand((prev) => {
+      const prevMap = new Map(prev.map((c) => [c.id, c]));
+      const currentIds = new Set(me.hand.map((c) => c.id));
+      const kept = prev.filter((c) => currentIds.has(c.id));
+      const keptIds = new Set(kept.map((c) => c.id));
+      const added = me.hand.filter((c) => !keptIds.has(c.id));
+      return [...kept, ...added];
     });
   }, [me.hand]);
 
   const isMyTurn = game.players[game.currentPlayerIndex]?.id === me.id;
-  const canDraw = isMyTurn && game.turnPhase === 'draw';
-  const canPlay = isMyTurn && game.turnPhase === 'play';
-  const isMano = game.players[game.startingPlayerIndex]?.id === me.id;
-  const menos10Chance =
-    game.isFirstTurnOfRound && isMano && (game.turnPhase === 'draw' || game.turnPhase === 'play');
-  const canTrade = canPlay && me.hasMeldedThisRound;
-  const meldLimitReached =
-    game.roundMeldLimit !== null && me.meldsUsedThisTurn >= game.roundMeldLimit;
+  const isDrawPhase = isMyTurn && game.turnPhase === 'draw';
+  const isPlayPhase = isMyTurn && game.turnPhase === 'play';
+  const selectedCards = orderedHand.filter((c) => selectedIds.includes(c.id));
 
-  const selectedCards: MeldCard[] = selectedIds
-    .map((id) => me.hand.find((card) => card.id === id))
-    .filter((card): card is Card => Boolean(card))
-    .map((card) => ({ ...card }));
-  const allSelectedMonos = selectedCards.length > 0 && selectedCards.every((card) => card.isMono);
-
-  const rivals = game.players.filter((player) => player.id !== me.id);
-  const ownerName = (ownerId: string): string =>
-    game.players.find((player) => player.id === ownerId)?.name ?? 'Jugador';
-
-  const actionButton =
-    'rounded-xl px-3 py-2 text-xs font-black shadow-lg transition active:scale-95 disabled:cursor-not-allowed disabled:opacity-40';
-
-  function toggleCard(card: Card) {
-    setNotice(null);
-    setPendingType(null);
+  const toggleCard = (id: string) => {
     setSelectedIds((prev) =>
-      prev.includes(card.id) ? prev.filter((id) => id !== card.id) : [...prev, card.id]
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
     );
-  }
+  };
 
-  function submitMeld(type: MeldType) {
-    if (!canPlay) {
-      setNotice('Espera a que sea tu turno de jugar.');
-      return;
-    }
-    if (selectedCards.length < 3) {
-      setNotice('Selecciona al menos 3 cartas para bajar.');
-      return;
-    }
-    if (type === 'set' && selectedCards.length > 4) {
-      setNotice('Un trío o cuarteto admite 3 o 4 cartas.');
-      return;
-    }
-    if (meldLimitReached) {
-      setNotice(`Ya alcanzaste el límite de ${game.roundMeldLimit} bajadas.`);
-      return;
-    }
+  // Reordenar por palo o por número
+  const sortBySuit = () => {
+    const suitsOrder = { hearts: 0, diamonds: 1, clubs: 2, spades: 3 };
+    const sorted = [...orderedHand].sort((a, b) => {
+      if (a.isMono) return 1;
+      if (b.isMono) return -1;
+      const sDiff = (suitsOrder[a.suit ?? 'hearts'] ?? 0) - (suitsOrder[b.suit ?? 'hearts'] ?? 0);
+      if (sDiff !== 0) return sDiff;
+      return (a.rank ?? 0) - (b.rank ?? 0);
+    });
+    setOrderedHand(sorted);
+  };
 
-    const submission: MeldSubmission = { type, cards: selectedCards };
-    if (allSelectedMonos) {
-      if (type === 'set') submission.declaredRank = declaredRank;
-      if (type === 'run') {
-        submission.declaredSuit = declaredSuit;
-        submission.declaredStartRank = declaredStartRank;
-      }
-    }
+  const sortByRank = () => {
+    const sorted = [...orderedHand].sort((a, b) => {
+      if (a.isMono) return 1;
+      if (b.isMono) return -1;
+      return (a.rank ?? 0) - (b.rank ?? 0);
+    });
+    setOrderedHand(sorted);
+  };
 
-    onPlay(submission);
+  // Drag and drop manual de cartas
+  const handleDragStart = (id: string) => {
+    setDraggedCardId(id);
+  };
+
+  const handleDragOver = (e: React.DragEvent, targetId: string) => {
+    e.preventDefault();
+    if (!draggedCardId || draggedCardId === targetId) return;
+    setOrderedHand((prev) => {
+      const fromIdx = prev.findIndex((c) => c.id === draggedCardId);
+      const toIdx = prev.findIndex((c) => c.id === targetId);
+      if (fromIdx === -1 || toIdx === -1) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, moved);
+      return next;
+    });
+  };
+
+  // Análisis inteligente de la selección
+  const plan = planMelds(selectedCards, game.wildRank, game.config.deckCount);
+  const selectionValid = plan.submissions.length > 0 && plan.unused.length === 0;
+  const selectionDescription = describeSelection(selectedCards, game.wildRank, game.config.deckCount);
+
+  const handleMeldClick = () => {
+    if (!selectionValid) return;
+    onPlay(plan.submissions);
     setSelectedIds([]);
-    setPendingType(null);
-    setNotice(null);
-  }
+  };
 
-  function handleMeldButton(type: MeldType) {
-    if (selectedCards.length < 3) {
-      setNotice('Selecciona al menos 3 cartas para bajar.');
-      return;
-    }
-    if (type === 'set' && selectedCards.length > 4) {
-      setNotice('Un trío o cuarteto admite 3 o 4 cartas.');
-      return;
-    }
-    if (allSelectedMonos) {
-      setPendingType(type);
-      return;
-    }
-    submitMeld(type);
-  }
+  // Ayudas visuales contextuales
+  const rescueTargets = findRescueTargets(me.hand, game.tableMelds, game.wildRank);
+  const rescueCardIds = new Set(rescueTargets.map((t) => t.cardId));
+  const rescueMeldIds = new Set(rescueTargets.map((t) => t.meldId));
 
-  function handleDiscard() {
-    if (!canPlay) {
-      setNotice('Primero roba una carta en tu turno.');
-      return;
-    }
-    if (selectedIds.length !== 1) {
-      setNotice('Selecciona exactamente 1 carta para botar al burro.');
-      return;
-    }
-    const card = me.hand.find((item) => item.id === selectedIds[0]);
-    if (!card) return;
-    onDiscard(card);
-    setSelectedIds([]);
-    setNotice(null);
-  }
+  const isMenos10Candidate =
+    isPlayPhase &&
+    game.isFirstTurnOfRound &&
+    game.currentPlayerIndex === game.startingPlayerIndex &&
+    me.hand.length === game.config.cardsPerHand + 1;
 
-  function handleMeldTap(meld: TableMeld) {
-    if (!canTrade) {
-      setNotice('Necesitas bajarte en esta ronda para poder comerciar.');
-      return;
-    }
-    if (selectedIds.length !== 1) {
-      setNotice('Selecciona 1 carta de tu mano para comerciar o rescatar.');
-      return;
-    }
-    const card = me.hand.find((item) => item.id === selectedIds[0]);
-    if (!card) return;
-    onTradeOrRescue(card, meld);
-    setSelectedIds([]);
-    setNotice(null);
-  }
+  // Clases según accesibilidad
+  const contrastClass = settings.highContrast ? 'bg-black/90 border-amber-400' : '';
+  const textScale = settings.largeText ? 'text-base' : 'text-xs';
+  const buttonPad = settings.largeButtons ? 'py-3 px-5 text-sm' : 'py-1.5 px-3 text-xs';
 
   return (
-    <main className="flex h-dvh w-full flex-col overflow-hidden bg-[radial-gradient(circle_at_50%_35%,#14643f_0%,#072e20_78%)] text-white">
-      <TopHud game={game} latestEvents={latestEvents} onOpenScoreTable={onOpenScoreTable} />
+    <div
+      className={`flex h-dvh w-full flex-col justify-between overflow-hidden bg-emerald-950 text-stone-100 select-none ${contrastClass}`}
+    >
+      <TopHud
+        game={game}
+        isMyTurn={isMyTurn}
+        elapsedMs={elapsedMs}
+        latestEvents={latestEvents}
+        onOpenScoreTable={onOpenScoreTable}
+        onOpenSettings={onOpenSettings}
+      />
 
-      <div className="flex min-h-0 flex-1 flex-col">
+      {/* ZONA RIVALES + CENTRO DE MESA */}
+      <main className="relative flex flex-1 flex-col items-center justify-between px-3 py-1 overflow-hidden">
         {/* Rivales */}
-        <div className="flex shrink-0 gap-2 overflow-x-auto border-b border-white/10 px-3 py-2">
-          {rivals.length === 0 && (
-            <span className="text-xs text-emerald-100/60">Esperando a más jugadores…</span>
-          )}
-          {rivals.map((player, index) => {
-            const active = game.players[game.currentPlayerIndex]?.id === player.id;
-            return (
+        <div className="flex w-full flex-wrap justify-center gap-2 pt-1">
+          {game.players
+            .filter((p) => p.id !== me.id)
+            .map((rival) => (
               <div
-                key={player.id}
-                className={`min-w-[130px] rounded-xl border px-2.5 py-1.5 text-[11px] shadow-lg ${
-                  active
-                    ? 'border-amber-300 bg-amber-300/15 ring-2 ring-amber-300/50'
-                    : 'border-white/10 bg-black/25'
-                }`}
+                key={rival.id}
+                className="rounded-xl border border-emerald-700/60 bg-emerald-900/50 px-3 py-1.5 text-xs text-center shadow-md"
               >
-                <div className="flex items-center justify-between gap-2 font-bold">
-                  <span className="truncate">{player.name}</span>
-                  <span className="text-amber-300">{player.totalScore} pts</span>
+                <div className="font-bold text-white flex items-center justify-center gap-1.5">
+                  <span>{rival.name}</span>
+                  <span className="text-[10px] text-amber-300 font-normal">({rival.totalScore} pts)</span>
                 </div>
-                <div className="mt-0.5 flex items-center justify-between gap-2 text-emerald-100/70">
-                  <span title="Cartas en mano">🂠 {player.handCount}</span>
-                  <span
-                    className={
-                      player.hasMeldedThisRound ? 'text-emerald-300' : 'text-rose-300'
-                    }
-                  >
-                    {player.hasMeldedThisRound ? 'Puede comerciar' : 'Sin bajarse'}
+                <div className="text-[11px] text-emerald-200/80 mt-0.5">
+                  🂠 {rival.handCount} cartas ·{' '}
+                  <span className={rival.hasMeldedThisRound ? 'text-amber-300 font-semibold' : ''}>
+                    {rival.hasMeldedThisRound ? 'Bajado' : 'Sin bajar'}
                   </span>
                 </div>
-                <div className="text-[9px] text-emerald-100/40">
-                  {player.isConnected ? 'En línea' : 'Desconectado'} · puesto {index + 2}
-                </div>
               </div>
-            );
-          })}
+            ))}
         </div>
 
-        {/* Aviso de menos 10 */}
-        {menos10Chance && (
-          <div className="shrink-0 px-3 pt-2 text-center">
-            <span className="inline-block animate-pulse rounded-full bg-rose-500 px-4 py-1 text-xs font-black tracking-wide text-white shadow-lg">
-              ¡Oportunidad de MENOS 10! Eres el mano: baja todas tus cartas y quédate en 0.
-            </span>
+        {/* Notificación de Oportunidad Menos 10 */}
+        {isMenos10Candidate && (
+          <div className="rounded-full bg-rose-600/90 border border-rose-300 px-4 py-1 text-center font-extrabold text-white text-xs shadow-lg animate-pulse">
+            🔥 ¡OPORTUNIDAD DE MENOS 10! Baja todas tus cartas y bota una al burro
           </div>
         )}
 
-        {/* Centro de la mesa */}
-        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-3 py-2 md:flex-row md:items-start">
-          <div className="flex shrink-0 items-start gap-3">
-            <div className="flex flex-col items-center gap-1">
-              <button
-                type="button"
-                disabled={!canDraw}
-                onClick={() => canDraw && onDraw('draw')}
-                aria-label="Robar del mazo"
-                className="relative h-24 w-16 sm:h-28 sm:w-20 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <span className="absolute inset-0 translate-x-1.5 translate-y-1.5 rounded-lg bg-white/20 shadow" />
-                <span className="absolute inset-0 translate-x-0.5 translate-y-0.5 rounded-lg bg-white/30 shadow" />
-                <span className="relative flex h-full w-full items-center justify-center rounded-lg border border-emerald-200/40 bg-gradient-to-br from-emerald-700 to-emerald-950 text-2xl shadow-xl transition active:scale-95">
-                  ✦
-                </span>
-              </button>
-              <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-100/70">
-                Mazo · {game.drawPileCount}
-              </span>
-            </div>
-
-            <div className="flex flex-col items-center gap-1">
-              <button
-                type="button"
-                disabled={!canDraw}
-                onClick={() => canDraw && onDraw('burro')}
-                aria-label="Robar del burro"
-                className="disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {game.burroTop ? (
-                  <PlayingCard card={game.burroTop} compact />
-                ) : (
-                  <span className="flex h-16 w-11 items-center justify-center rounded-lg border border-dashed border-white/30 text-xs text-white/50">
-                    —
-                  </span>
-                )}
-              </button>
-              <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-100/70">
-                Burro · {game.burroCount}
-              </span>
-            </div>
+        {/* MAZO Y BURRO */}
+        <div className="flex items-center gap-6 my-1">
+          {/* Mazo */}
+          <div className="flex flex-col items-center">
+            <button
+              type="button"
+              disabled={!isDrawPhase}
+              onClick={() => onDraw('draw')}
+              className={`flex h-24 w-16 flex-col items-center justify-center rounded-xl border-2 shadow-2xl transition-all cursor-pointer ${
+                isDrawPhase
+                  ? 'border-amber-300 bg-emerald-800 hover:scale-105 ring-4 ring-amber-400/40 animate-pulse'
+                  : 'border-emerald-800 bg-emerald-900/60 opacity-60 cursor-not-allowed'
+              }`}
+            >
+              <span className="text-xl">🂠</span>
+              <span className="text-[10px] font-bold text-amber-300 mt-1">MAZO</span>
+              <span className="text-xs font-black text-white">{game.drawPileCount}</span>
+            </button>
           </div>
 
-          <div className="flex min-h-0 w-full flex-1 flex-wrap content-start items-start justify-center gap-3 overflow-y-auto rounded-2xl border border-white/10 bg-black/15 p-2">
-            {game.tableMelds.length === 0 && (
-              <span className="py-6 text-sm text-emerald-100/50">
-                Aún no hay bajadas en la mesa.
-              </span>
-            )}
-            {game.tableMelds.map((meld) => (
-              <button
-                key={meld.id}
-                type="button"
-                onClick={() => handleMeldTap(meld)}
-                disabled={!canTrade || selectedIds.length !== 1}
-                title="Selecciona 1 carta de tu mano para comerciar o rescatar un mono"
-                className={`rounded-xl border p-2 text-left shadow-lg transition active:scale-95 ${
-                  canTrade && selectedIds.length === 1
-                    ? 'border-amber-300/70 bg-amber-200/10 hover:bg-amber-200/20'
-                    : 'border-white/10 bg-black/20'
-                } disabled:cursor-not-allowed disabled:opacity-70`}
-              >
-                <div className="mb-1.5 flex items-center justify-between gap-3 text-[10px] font-bold uppercase tracking-wide text-emerald-100/70">
-                  <span>{meld.type === 'set' ? 'Trío / cuarteto' : 'Escalera'}</span>
-                  <span className="truncate normal-case tracking-normal">{ownerName(meld.ownerId)}</span>
-                </div>
-                <div className="flex flex-wrap gap-1">
-                  {meld.cards.map((card) => (
-                    <PlayingCard key={card.id} card={card} compact />
-                  ))}
-                </div>
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Mi mano y acciones */}
-        <div className="shrink-0 border-t border-white/10 bg-black/30 px-3 pb-2 pt-2 shadow-2xl">
-          <div className="mb-2 flex min-h-[6rem] flex-wrap items-end gap-1.5">
-            {me.hand.length === 0 && (
-              <span className="py-6 text-sm text-emerald-100/60">Sin cartas en mano.</span>
-            )}
-            {me.hand.map((card) => (
-              <PlayingCard
-                key={card.id}
-                card={card}
-                selected={selectedIds.includes(card.id)}
-                onClick={() => toggleCard(card)}
-              />
-            ))}
-          </div>
-
-          {pendingType && (
-            <div className="mb-2 flex flex-wrap items-center gap-2 rounded-xl border border-amber-300/40 bg-amber-200/10 p-2 text-xs">
-              <strong className="text-amber-200">Declaración de monos</strong>
-              {pendingType === 'set' ? (
-                <label className="flex items-center gap-1">
-                  Número
-                  <select
-                    value={declaredRank}
-                    onChange={(event) => setDeclaredRank(Number(event.target.value) as Rank)}
-                    className="rounded-lg bg-emerald-950 px-2 py-1 text-white"
-                  >
-                    {RANKS.map((rank) => (
-                      <option key={rank} value={rank}>
-                        {rankLabel(rank)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ) : (
+          {/* Burro */}
+          <div className="flex flex-col items-center">
+            <button
+              type="button"
+              disabled={!isDrawPhase || !game.burroTop}
+              onClick={() => onDraw('burro')}
+              className={`flex h-24 w-16 flex-col justify-between p-1 rounded-xl border-2 shadow-2xl transition-all cursor-pointer ${
+                isDrawPhase && game.burroTop
+                  ? 'border-amber-300 bg-white hover:scale-105 ring-4 ring-amber-400/40 animate-pulse'
+                  : 'border-stone-400 bg-stone-100 opacity-90'
+              } ${
+                game.burroTop && isWild(game.burroTop, game.wildRank)
+                  ? 'border-amber-400 bg-gradient-to-b from-amber-100 to-amber-300 text-stone-950 font-black'
+                  : 'text-stone-900'
+              }`}
+            >
+              {game.burroTop ? (
                 <>
-                  <label className="flex items-center gap-1">
-                    Palo
-                    <select
-                      value={declaredSuit}
-                      onChange={(event) => setDeclaredSuit(event.target.value as Suit)}
-                      className="rounded-lg bg-emerald-950 px-2 py-1 text-white"
-                    >
-                      {SUITS.map((suit) => (
-                        <option key={suit} value={suit}>
-                          {suitSymbol(suit)}
-                          {suit === 'hearts'
-                            ? ' corazones'
-                            : suit === 'diamonds'
-                              ? ' diamantes'
-                              : suit === 'clubs'
-                                ? ' tréboles'
-                                : ' picas'}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="flex items-center gap-1">
-                    Empieza en
-                    <select
-                      value={declaredStartRank}
-                      onChange={(event) => setDeclaredStartRank(Number(event.target.value) as Rank)}
-                      className="rounded-lg bg-emerald-950 px-2 py-1 text-white"
-                    >
-                      {RANKS.map((rank) => (
-                        <option key={rank} value={rank}>
-                          {rankLabel(rank)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                  <div className="text-left text-xs font-black leading-none">
+                    {game.burroTop.isMono
+                      ? 'MONO'
+                      : rankLabel(game.burroTop.rank as Rank)}
+                    {game.burroTop.suit && (
+                      <span className="ml-0.5 text-xs">
+                        {SUIT_SYMBOL[game.burroTop.suit]}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-center text-[10px] uppercase font-bold text-amber-700">
+                    {isWild(game.burroTop, game.wildRank) ? 'COMODÍN' : ''}
+                  </div>
+                  <div className="text-right text-xs font-black leading-none">
+                    {game.burroTop.isMono
+                      ? '25p'
+                      : rankLabel(game.burroTop.rank as Rank)}
+                  </div>
                 </>
+              ) : (
+                <div className="flex h-full items-center justify-center text-[11px] text-stone-500 font-bold">
+                  Vacío
+                </div>
               )}
-              <button
-                type="button"
-                onClick={() => submitMeld(pendingType)}
-                className={`${actionButton} bg-amber-400 text-amber-950 hover:bg-amber-300`}
-              >
-                Confirmar bajada
-              </button>
-              <button
-                type="button"
-                onClick={() => setPendingType(null)}
-                className={`${actionButton} bg-white/10 text-white hover:bg-white/20`}
-              >
-                Cancelar
-              </button>
-            </div>
-          )}
-
-          {notice && (
-            <p role="status" className="mb-2 text-xs font-semibold text-amber-200">
-              {notice}
-            </p>
-          )}
-
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="mr-auto text-[11px] text-emerald-100/70">
-              {selectedIds.length > 0
-                ? `${selectedIds.length} carta(s) seleccionada(s): ${selectedCards.map(cardLabel).join(' ')}`
-                : canDraw
-                  ? 'Tu turno: roba del mazo o del burro.'
-                  : canPlay
-                    ? 'Tu turno: baja, comercia y bota al burro.'
-                    : `Turno de ${game.players[game.currentPlayerIndex]?.name ?? '—'}.`}
+            </button>
+            <span className="mt-1 text-[11px] font-bold text-emerald-300">
+              El burro ({game.burroCount})
             </span>
-            <button
-              type="button"
-              disabled={!canPlay || selectedCards.length < 3 || meldLimitReached}
-              onClick={() => handleMeldButton('set')}
-              className={`${actionButton} bg-sky-500 text-white hover:bg-sky-400`}
-            >
-              Bajar trío/cuarteto
-            </button>
-            <button
-              type="button"
-              disabled={!canPlay || selectedCards.length < 3 || meldLimitReached}
-              onClick={() => handleMeldButton('run')}
-              className={`${actionButton} bg-indigo-500 text-white hover:bg-indigo-400`}
-            >
-              Bajar escalera
-            </button>
-            <button
-              type="button"
-              disabled={!canPlay || selectedIds.length !== 1}
-              onClick={handleDiscard}
-              className={`${actionButton} bg-rose-500 text-white hover:bg-rose-400`}
-            >
-              Botar al burro
-            </button>
           </div>
         </div>
-      </div>
-    </main>
+
+        {/* BAJADAS EN MESA (Tocables para comerciar o rescatar) */}
+        <div className="w-full max-w-2xl px-2">
+          <div className="mb-1 flex items-center justify-between text-[11px] text-emerald-200/80">
+            <span>Bajadas en mesa ({game.tableMelds.length})</span>
+            {selectedCards.length === 1 && me.hasMeldedThisRound && (
+              <span className="text-amber-300 font-semibold animate-pulse">
+                Toca una bajada para comerciar o rescatar
+              </span>
+            )}
+          </div>
+          <div className="flex max-h-32 w-full flex-wrap items-center justify-center gap-2 overflow-y-auto rounded-2xl bg-emerald-900/30 p-2 border border-emerald-800/60">
+            {game.tableMelds.length === 0 ? (
+              <span className="text-xs text-emerald-300/60 italic py-2">
+                Aún no hay combinaciones bajadas en esta ronda
+              </span>
+            ) : (
+              game.tableMelds.map((meld) => {
+                const canTradeHere =
+                  selectedCards.length === 1 &&
+                  me.hasMeldedThisRound &&
+                  canTrade(selectedCards[0], meld, game.wildRank, game.config.deckCount);
+                const isRescueMeld = rescueMeldIds.has(meld.id);
+
+                return (
+                  <button
+                    key={meld.id}
+                    type="button"
+                    disabled={
+                      !isPlayPhase || !me.hasMeldedThisRound || selectedCards.length !== 1
+                    }
+                    onClick={() => onTradeOrRescue(selectedCards[0], meld)}
+                    className={`flex items-center gap-1 rounded-xl p-1.5 shadow-md transition-all cursor-pointer ${
+                      canTradeHere
+                        ? 'bg-emerald-300 text-stone-950 ring-4 ring-emerald-400 scale-105'
+                        : isRescueMeld
+                        ? 'bg-amber-200 text-stone-950 ring-4 ring-amber-400'
+                        : 'bg-stone-100 text-stone-900 hover:bg-stone-200'
+                    }`}
+                  >
+                    <span className="text-[10px] font-extrabold uppercase mr-1 opacity-70">
+                      {meld.type === 'set' ? 'Trío' : 'Esc.'}
+                    </span>
+                    {meld.cards.map((c) => {
+                      const wild = isWild(c, game.wildRank);
+                      return (
+                        <span
+                          key={c.id}
+                          className={`rounded px-1 text-xs font-black ${
+                            wild
+                              ? 'bg-amber-400 text-stone-950 shadow-inner'
+                              : 'bg-white/80 text-stone-900'
+                          }`}
+                        >
+                          {c.isMono
+                            ? 'MONO'
+                            : `${rankLabel(c.rank as Rank)}${c.suit ? SUIT_SYMBOL[c.suit] : ''}`}
+                        </span>
+                      );
+                    })}
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        {/* REGISTRO DE EVENTOS COMPARTIDO */}
+        {game.eventLog.length > 0 && (
+          <div className="w-full max-w-xl text-left bg-emerald-950/80 rounded-xl px-2.5 py-1 border border-emerald-800/50 mt-1 max-h-12 overflow-y-auto">
+            {game.eventLog.slice(-3).map((entry, idx) => (
+              <div key={idx} className="text-[10px] text-emerald-200/90 truncate">
+                <span className="text-amber-300/80 mr-1.5 font-mono">
+                  {new Date(entry.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                </span>
+                {entry.text}
+              </div>
+            ))}
+          </div>
+        )}
+      </main>
+
+      {/* ACCIONES DEL TURNO + BARRA DE HERRAMIENTAS */}
+      <section className="border-t border-emerald-800/80 bg-emerald-950/95 px-3 pb-2 pt-1.5 shadow-2xl">
+        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 min-h-8">
+          {/* Ordenar cartas */}
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={sortBySuit}
+              className="rounded-lg bg-emerald-900/80 px-2 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-800 cursor-pointer"
+            >
+              Por palo
+            </button>
+            <button
+              type="button"
+              onClick={sortByRank}
+              className="rounded-lg bg-emerald-900/80 px-2 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-800 cursor-pointer"
+            >
+              Por número
+            </button>
+          </div>
+
+          {/* Botón único inteligente de Bajar y Botar */}
+          <div className="flex items-center gap-2">
+            {isPlayPhase && (
+              <>
+                <button
+                  type="button"
+                  disabled={!selectionValid}
+                  onClick={handleMeldClick}
+                  className={`rounded-xl font-extrabold shadow-lg transition cursor-pointer ${buttonPad} ${
+                    selectionValid
+                      ? 'bg-amber-400 text-stone-950 hover:bg-amber-300 animate-pulse'
+                      : 'bg-emerald-900 text-emerald-400/50 cursor-not-allowed'
+                  }`}
+                >
+                  {selectedCards.length >= 3
+                    ? `Bajar (${selectionDescription})`
+                    : 'Bajar selección'}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={selectedCards.length !== 1}
+                  onClick={() => {
+                    onDiscard(selectedCards[0]);
+                    setSelectedIds([]);
+                  }}
+                  className={`rounded-xl font-extrabold shadow-lg transition cursor-pointer ${buttonPad} ${
+                    selectedCards.length === 1
+                      ? 'bg-rose-600 text-white hover:bg-rose-500'
+                      : 'bg-emerald-900 text-emerald-400/50 cursor-not-allowed'
+                  }`}
+                >
+                  Botar al burro
+                </button>
+              </>
+            )}
+
+            {/* Paso automático si jugador bloqueado (> 30s) */}
+            {isMyTurn && elapsedMs >= 30000 && (
+              <button
+                type="button"
+                onClick={onAutoPass}
+                className="rounded-xl bg-rose-700 px-3 py-1.5 text-xs font-black text-white animate-bounce cursor-pointer"
+              >
+                ⏳ Pasar turno
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* MANO DEL JUGADOR (CON ARRASTRE Y COMADÍN DORADO) */}
+        <div className="flex w-full items-end justify-center overflow-x-auto py-2 px-1">
+          {orderedHand.map((card, idx) => {
+            const isSelected = selectedIds.includes(card.id);
+            const wild = isWild(card, game.wildRank);
+            const canRescue = rescueCardIds.has(card.id);
+
+            return (
+              <button
+                key={card.id}
+                type="button"
+                draggable
+                onDragStart={() => handleDragStart(card.id)}
+                onDragOver={(e) => handleDragOver(e, card.id)}
+                onClick={() => toggleCard(card.id)}
+                style={{ marginLeft: idx === 0 ? 0 : '-16px' }}
+                className={`flex h-28 w-18 shrink-0 flex-col justify-between rounded-xl border-2 p-1.5 text-left font-black shadow-xl transition-all cursor-pointer ${
+                  wild
+                    ? 'border-amber-400 bg-gradient-to-b from-amber-100 to-amber-300 text-stone-950 ring-2 ring-amber-400/50'
+                    : 'border-stone-300 bg-white text-stone-900'
+                } ${
+                  isSelected
+                    ? '-translate-y-5 ring-4 ring-amber-400 z-20 scale-105'
+                    : 'hover:-translate-y-1 z-10'
+                } ${canRescue ? 'ring-4 ring-amber-300 animate-pulse' : ''}`}
+              >
+                <div className="flex items-center justify-between text-xs leading-none">
+                  <span>{card.isMono ? 'MONO' : rankLabel(card.rank as Rank)}</span>
+                  {card.suit && (
+                    <span
+                      className={`text-sm ${
+                        card.suit === 'hearts' || card.suit === 'diamonds'
+                          ? 'text-rose-600'
+                          : 'text-stone-900'
+                      }`}
+                    >
+                      {SUIT_SYMBOL[card.suit]}
+                    </span>
+                  )}
+                </div>
+
+                <div className="text-center text-[9px] uppercase tracking-tighter">
+                  {wild ? (
+                    <span className="rounded bg-amber-400 px-1 py-0.5 text-[8px] font-black text-stone-950">
+                      COMODÍN
+                    </span>
+                  ) : canRescue ? (
+                    <span className="rounded bg-emerald-500 text-white px-1 py-0.5 text-[8px] font-black">
+                      RESCATA
+                    </span>
+                  ) : null}
+                </div>
+
+                <div className="flex items-center justify-between text-xs leading-none">
+                  <span className="text-[9px] text-stone-500 font-bold">
+                    {wild ? '25p' : card.isMono ? '25p' : ''}
+                  </span>
+                  <span>{card.isMono ? 'MONO' : rankLabel(card.rank as Rank)}</span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+    </div>
   );
 }

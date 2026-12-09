@@ -1,13 +1,14 @@
 import { dealRound } from './deck';
-import type { ActionResult, Card, GameState, RoundScore } from './types';
+import type { ActionResult, Card, GameState, Rank, RoundScore } from './types';
 import { getCardPoints } from './validation';
 
 export function calculateRoundScores(params: {
   players: { id: string; hand: Card[]; totalScore: number }[];
   closerId: string;
   isMenos10: boolean;
+  roundNumber?: number;
 }): RoundScore[] {
-  const { players, closerId, isMenos10 } = params;
+  const { players, closerId, isMenos10, roundNumber } = params;
   return players.map((player) => {
     if (player.id === closerId) {
       const roundPoints = isMenos10 ? -10 : 0;
@@ -17,7 +18,10 @@ export function calculateRoundScores(params: {
         newTotalScore: player.totalScore + roundPoints,
       };
     }
-    const handPoints = player.hand.reduce((sum, card) => sum + getCardPoints(card), 0);
+    const handPoints = player.hand.reduce(
+      (sum, card) => sum + getCardPoints(card, roundNumber as Rank | undefined),
+      0
+    );
     return {
       playerId: player.id,
       roundPoints: handPoints,
@@ -40,6 +44,7 @@ export function applyRoundEnd(
     })),
     closerId,
     isMenos10,
+    roundNumber: state.roundNumber,
   });
 
   for (const item of computed) {
@@ -96,6 +101,12 @@ export function toPublicView(state: GameState, viewerId: string) {
   return {
     game: {
       roomCode: state.roomCode,
+      wildRank: state.roundNumber,
+      turnStartedAt: state.turnStartedAt,
+      serverNow: Date.now(),
+      recentEvents: state.recentEvents,
+      lastEventAt: state.lastEventAt,
+      eventLog: state.eventLog,
       roundNumber: state.roundNumber,
       maxRounds: state.maxRounds,
       startingPlayerIndex: state.startingPlayerIndex,

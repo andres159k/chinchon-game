@@ -56,6 +56,10 @@ export function createInitialState(
     })),
     history: [],
     winnerIds: [],
+    turnStartedAt: Date.now(),
+    recentEvents: [],
+    lastEventAt: 0,
+    eventLog: [],
   };
 }
 
@@ -86,6 +90,8 @@ export function dealRound(
   nextState.roundMeldLimit = null;
   nextState.tableMelds = [];
   nextState.turnPhase = 'draw';
+  nextState.turnStartedAt = Date.now();
+  nextState.recentEvents = [];
 
   for (const player of nextState.players) {
     player.hand = shuffled.slice(cursor, cursor + nextState.config.cardsPerHand);

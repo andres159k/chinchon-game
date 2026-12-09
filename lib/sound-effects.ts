@@ -158,6 +158,22 @@ export class SoundEngine {
     });
   }
 
+  /** Campanita cuando empieza tu turno. */
+  playYourTurn(): void {
+    this.run((ctx, at) => {
+      this.tone(ctx, at, 659.25, 0.16, { type: 'sine', gain: 0.08 });
+      this.tone(ctx, at, 987.77, 0.22, { type: 'sine', gain: 0.07, delay: 0.11 });
+    });
+  }
+
+  /** Doble pitido suave que se repite si llevas 5 s sin moverte. */
+  playReminder(): void {
+    this.run((ctx, at) => {
+      this.tone(ctx, at, 880, 0.09, { type: 'square', gain: 0.045 });
+      this.tone(ctx, at, 880, 0.09, { type: 'square', gain: 0.045, delay: 0.16 });
+    });
+  }
+
   /** Reproduce un evento del motor por su nombre (DRAW_MAZO, MENOS_10, ...). */
   playByEvent(eventName: string): void {
     switch (eventName.trim().toUpperCase()) {
@@ -184,6 +200,21 @@ export class SoundEngine {
         break;
       case 'ROUND_CLOSED':
         this.playRoundClosed();
+        break;
+      case 'ROUND_DEALT':
+        this.playCardMove(false);
+        break;
+      case 'AUTO_PASS':
+        this.playCardMove(true);
+        break;
+      case 'GAME_OVER':
+        this.playMenos10();
+        break;
+      case 'TURN_REMINDER':
+        this.playReminder();
+        break;
+      case 'YOUR_TURN':
+        this.playYourTurn();
         break;
       default:
         break;

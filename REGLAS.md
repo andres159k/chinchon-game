@@ -37,6 +37,7 @@ Especificación definitiva extraída de la conversación con la familia. Es la f
 - **Trío / cuarteto**: 3 o 4 cartas del mismo rango. Con 1 mazo no se repite palo; con 2 mazos se admiten hasta 2 copias del mismo palo/rango (decisión provisional, ver al final).
 - **Escalera**: 3 o más cartas consecutivas del mismo palo, sin rangos naturales repetidos. El orden es **circular**: el A (1) va antes del 2 y después del K (13); por ejemplo, **Q-K-A-2** es válida. Para validar, se prueban las ventanas circulares de longitud adecuada.
 - **Monos ilimitados**: no hay tope de monos por combinación. Un mono cubre la posición que se le asigne (rango y, en escaleras, palo); incluso una combinación formada **solo por monos** es válida si se declara, p. ej., como cuarteto de 5 o escalera 10-J-Q-K. No se admiten cartas naturales que contradigan la combinación declarada.
+- **Comodín de la ronda**: en la ronda N, **todas las cartas de rango N** son comodines adicionales (A en la ronda 1, 2 en la ronda 2, …, K en la ronda 13), además de los monos habituales. Se muestran en dorado, se pueden usar en cualquier combinación y **se pueden rescatar igual que un mono** colocando la carta natural que representan.
 
 ## Bajadas y límite de la ronda
 
@@ -62,6 +63,7 @@ Especificación definitiva extraída de la conversación con la familia. Es la f
 ## Puntuación
 
 - Valor de cada carta suelta: **A = 1**; **2–10 = su valor facial**; **J, Q, K = 10**; **mono = 25** (25, 50, 75… según cuántos tengas).
+- **La carta del rango de la ronda también vale 25 si queda suelta al cerrar**, sin importar su valor facial: un 10 en la ronda 10, un 5 en la ronda 5 o una A en la ronda 1 suman 25. Es comodín durante toda esa ronda.
 - Al cerrar la ronda, quien cierra suma **0** puntos (o **-10** si logró el "menos 10"). Cada rival suma **todos los puntos de las cartas que le quedaron en mano**, incluidos 25 por cada mono.
 - Esos puntos se acumulan en la tabla general; gana el menor total tras 13 rondas.
 

@@ -131,7 +131,38 @@ async function getStateRow(code: string): Promise<GameState | null> {
   return (data?.state as GameState | undefined) ?? null;
 }
 
-async function broadcast(roomCode: string): Promise<void> {
+const EVENT_TEXT: Record<string, string> = {
+  DRAW_MAZO: 'robó del mazo',
+  DRAW_BURRO: 'robó del burro',
+  DISCARD_BURRO: 'botó al burro',
+  MELD_PLAYED: 'bajó combinaciones',
+  CARD_TRADED: 'comerció una carta',
+  MONO_RESCUED: 'rescató un comodín',
+  MENOS_10: '¡hizo MENOS 10!',
+  ROUND_CLOSED: 'cerró la ronda',
+  ROUND_DEALT: 'repartió la ronda',
+  GAME_OVER: 'terminó la partida',
+  AUTO_PASS: 'pasó el turno automáticamente',
+  PLAYER_JOINED: 'se unió a la mesa',
+};
+
+/** Guarda los eventos para que todos los clientes vean y escuchen lo mismo. */
+function recordEvents(state: GameState, playerId: string, events: string[]): void {
+  if (!events.length) return;
+  const player = state.players.find((p) => p.id === playerId);
+  const at = Date.now();
+  state.recentEvents = events;
+  state.lastEventAt = at;
+  state.eventLog.push({
+    at,
+    playerId,
+    text: `${player?.name ?? 'Un jugador'} ${events.map((e) => EVENT_TEXT[e] ?? e).join(', ')}`,
+    events,
+  });
+  if (state.eventLog.length > 60) state.eventLog.splice(0, state.eventLog.length - 60);
+}
+
+async function broadcast(roomCode: string, events: string[] = []): Promise<void> {
   if (!supabase) return;
   try {
     const channel = supabase.channel(`room:${roomCode}`);
@@ -144,7 +175,11 @@ async function broadcast(roomCode: string): Promise<void> {
         }
       });
     });
-    await channel.send({ type: 'broadcast', event: 'game_updated', payload: { at: Date.now() } });
+    await channel.send({
+      type: 'broadcast',
+      event: 'game_updated',
+      payload: { at: Date.now(), events },
+    });
     await supabase.removeChannel(channel);
   } catch {
     // El polling del cliente es el mecanismo de sincronización de respaldo.
@@ -167,6 +202,11 @@ export async function getSession(code: string, token: string): Promise<Session |
   ]);
   const player = players.find((p) => p.token === token);
   if (!room || !player || !state) return null;
+  // Salas creadas antes de estos campos: las normalizamos al leer.
+  state.turnStartedAt ??= Date.now();
+  state.recentEvents ??= [];
+  state.lastEventAt ??= 0;
+  state.eventLog ??= [];
   return { room, player, players, state };
 }
 
@@ -228,8 +268,9 @@ export async function joinRoom(
   });
 
   await savePlayers(roomCode, nextPlayers);
+  recordEvents(state, playerId, ['PLAYER_JOINED']);
   await saveState(state);
-  await broadcast(roomCode);
+  await broadcast(roomCode, ['PLAYER_JOINED']);
   return { code: roomCode, playerId, token };
 }
 
@@ -266,9 +307,10 @@ export async function startGame(code: string, token: string): Promise<string | n
   const dealt = dealRound(session.state, 1, 0);
   if (!dealt.ok) return dealt.error ?? 'No se pudo repartir.';
 
+  recordEvents(dealt.state, session.player.id, ['ROUND_DEALT']);
   await saveState(dealt.state);
   await saveRoom({ ...session.room, status: 'playing' });
-  await broadcast(session.room.code);
+  await broadcast(session.room.code, ['ROUND_DEALT']);
   return null;
 }
 
@@ -286,12 +328,14 @@ export async function applyGameAction(
   const result = applyAction(session.state, session.player.id, action);
   if (!result.ok) return { error: result.error ?? 'Jugada inválida.', events: [] };
 
+  const events = result.events ?? [];
+  recordEvents(result.state, session.player.id, events);
   await saveState(result.state);
   if (result.state.turnPhase === 'game_over') {
     await saveRoom({ ...session.room, status: 'finished' });
   }
-  await broadcast(session.room.code);
-  return { events: result.events ?? [] };
+  await broadcast(session.room.code, events);
+  return { events };
 }
 
 export async function advanceRound(code: string, token: string): Promise<string | null> {
@@ -301,8 +345,9 @@ export async function advanceRound(code: string, token: string): Promise<string 
 
   const next = startNextRound(session.state);
   if (!next.ok) return next.error ?? 'No se pudo avanzar.';
+  recordEvents(next.state, session.player.id, ['ROUND_DEALT']);
   await saveState(next.state);
-  await broadcast(session.room.code);
+  await broadcast(session.room.code, ['ROUND_DEALT']);
   return null;
 }
 
@@ -319,8 +364,9 @@ export async function playAgain(code: string, token: string): Promise<string | n
   const dealt = dealRound(fresh, 1, 0);
   if (!dealt.ok) return dealt.error ?? 'No se pudo repartir.';
 
+  recordEvents(dealt.state, session.player.id, ['ROUND_DEALT']);
   await saveState(dealt.state);
   await saveRoom({ ...session.room, status: 'playing' });
-  await broadcast(session.room.code);
+  await broadcast(session.room.code, ['ROUND_DEALT']);
   return null;
 }

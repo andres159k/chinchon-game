@@ -10,9 +10,16 @@ import type {
 import { applyRoundEnd } from './round';
 import {
   assignMonoRoles,
+  getCardPoints,
+  isWild,
   reassignMeldCards,
   validateMeld,
 } from './validation';
+import type { Card, Rank } from './types';
+
+function touchTurn(state: GameState): void {
+  state.turnStartedAt = Date.now();
+}
 
 const noop = <T>(state: T, error: string): ActionResult<T> => ({
   ok: false,
@@ -64,6 +71,7 @@ export function drawCard(
 
   player.meldsUsedThisTurn = 0;
   nextState.turnPhase = 'play';
+  touchTurn(nextState);
   return {
     ok: true,
     state: nextState,
@@ -101,6 +109,7 @@ export function discardCard(
   nextState.isFirstTurnOfRound = false;
   nextState.currentPlayerIndex = (playerIdx + 1) % nextState.players.length;
   nextState.turnPhase = 'draw';
+  touchTurn(nextState);
   return { ok: true, state: nextState, events: ['DISCARD_BURRO'] };
 }
 
@@ -114,6 +123,7 @@ function closeEmptyHand(state: GameState, playerIdx: number): ActionResult {
     player.cardsMeldedThisRound >= state.config.cardsPerHand;
 
   applyRoundEnd(state, player.id, isMenos10);
+  touchTurn(state);
   return {
     ok: true,
     state,
@@ -143,6 +153,7 @@ export function playMelds(
 
   const nextState = structuredClone(state);
   const player = nextState.players.find((p) => p.id === playerId)!;
+  const wildRank = nextState.roundNumber as Rank;
 
   const limit = nextState.roundMeldLimit ?? submissions.length;
   if (player.meldsUsedThisTurn + submissions.length > limit) {
@@ -159,7 +170,7 @@ export function playMelds(
 
   const assigned: MeldCard[][] = [];
   for (const submission of submissions) {
-    const result = assignMonoRoles(submission, nextState.config.deckCount);
+    const result = assignMonoRoles(submission, nextState.config.deckCount, wildRank);
     if (!result.ok || !result.cards) return noop(state, result.reason ?? 'Combinación inválida.');
     assigned.push(result.cards);
   }
@@ -180,6 +191,7 @@ export function playMelds(
   player.hasMeldedThisRound = true;
   player.meldsUsedThisTurn += submissions.length;
   player.cardsMeldedThisRound += requestedIds.length;
+  touchTurn(nextState);
 
   return { ok: true, state: nextState, events: ['MELD_PLAYED'] };
 }
@@ -196,6 +208,7 @@ export function tradeCardToMeld(
 
   const nextState = structuredClone(state);
   const player = nextState.players.find((p) => p.id === playerId)!;
+  const wildRank = nextState.roundNumber as Rank;
   if (!player.hasMeldedThisRound) {
     return noop(state, 'Solo puedes comerciar después de haberte bajado en esta ronda.');
   }
@@ -211,10 +224,11 @@ export function tradeCardToMeld(
   }
   const [cardToAdd] = player.hand.splice(cardIdx, 1);
   const candidate: MeldCard[] = [...meld.cards, { ...cardToAdd, monoAs: undefined }];
-  const check = validateMeld(meld.type, candidate, nextState.config.deckCount);
+  const check = validateMeld(meld.type, candidate, nextState.config.deckCount, wildRank);
   if (!check.valid) return noop(state, check.reason ?? 'La carta no encaja en esa combinación.');
 
-  meld.cards = reassignMeldCards(candidate, meld.type, nextState.config.deckCount);
+  meld.cards = reassignMeldCards(candidate, meld.type, nextState.config.deckCount, wildRank);
+  touchTurn(nextState);
   return { ok: true, state: nextState, events: ['CARD_TRADED'] };
 }
 
@@ -231,6 +245,7 @@ export function rescueMonoFromMeld(
 
   const nextState = structuredClone(state);
   const player = nextState.players.find((p) => p.id === playerId)!;
+  const wildRank = nextState.roundNumber as Rank;
   if (!player.hasMeldedThisRound) {
     return noop(state, 'Solo puedes rescatar monos después de haberte bajado en esta ronda.');
   }
@@ -238,18 +253,20 @@ export function rescueMonoFromMeld(
   const handIdx = player.hand.findIndex((c) => c.id === naturalCardId);
   if (handIdx === -1) return noop(state, 'No tienes esa carta en la mano.');
   const naturalCard = player.hand[handIdx];
-  if (naturalCard.isMono) return noop(state, 'Debes usar una carta natural para rescatar un mono.');
+  if (isWild(naturalCard, wildRank)) {
+    return noop(state, 'Debes usar una carta natural (no comodín) para rescatar un comodín.');
+  }
 
   const meld = nextState.tableMelds.find((m) => m.id === targetMeldId);
   if (!meld) return noop(state, 'Combinación no encontrada en la mesa.');
 
-  let monoIdx = meld.cards.findIndex((c) => c.id === monoCardId && c.isMono);
-  if (monoIdx === -1) return noop(state, 'No se encontró el mono indicado en esa jugada.');
+  let monoIdx = meld.cards.findIndex((c) => c.id === monoCardId && isWild(c, wildRank));
+  if (monoIdx === -1) return noop(state, 'No se encontró el comodín indicado en esa jugada.');
 
   const monoInMeld = meld.cards[monoIdx];
   if (!monoInMeld.monoAs) {
-    meld.cards = reassignMeldCards(meld.cards, meld.type, nextState.config.deckCount);
-    monoIdx = meld.cards.findIndex((c) => c.id === monoCardId && c.isMono);
+    meld.cards = reassignMeldCards(meld.cards, meld.type, nextState.config.deckCount, wildRank);
+    monoIdx = meld.cards.findIndex((c) => c.id === monoCardId && isWild(c, wildRank));
     if (monoIdx === -1) return noop(state, 'No se encontró el mono indicado en esa jugada.');
   }
 
@@ -266,19 +283,61 @@ export function rescueMonoFromMeld(
   const replacement: MeldCard = { ...naturalCard, monoAs: undefined };
   meld.cards[monoIdx] = replacement;
   const remaining = meld.cards.filter((c) => c.id !== monoCardId);
-  const check = validateMeld(meld.type, remaining, nextState.config.deckCount);
+  const check = validateMeld(meld.type, remaining, nextState.config.deckCount, wildRank);
   if (!check.valid) return noop(state, check.reason ?? 'El cambio deja inválida la combinación.');
 
-  meld.cards = reassignMeldCards(remaining, meld.type, nextState.config.deckCount, {
+  meld.cards = reassignMeldCards(remaining, meld.type, nextState.config.deckCount, wildRank, {
     rank: assigned?.rank,
     suit: assigned?.suit,
   });
-  player.hand.splice(handIdx, 1, {
+  const restored: Card = {
     id: monoInMeld.id,
-    isMono: true,
-  });
+    isMono: monoInMeld.isMono,
+    suit: monoInMeld.suit,
+    rank: monoInMeld.rank,
+  };
+  player.hand.splice(handIdx, 1, restored);
+  touchTurn(nextState);
 
   return { ok: true, state: nextState, events: ['MONO_RESCUED'] };
+}
+
+/** Pasa el turno automáticamente si el jugador lleva 30 s sin actuar. */
+export function autoPass(state: GameState, playerId: string): ActionResult {
+  const phase = state.turnPhase;
+  if (phase !== 'draw' && phase !== 'play') {
+    return noop(state, 'No estás en un turno activo.');
+  }
+  const error = isTurnError(state, playerId, phase);
+  if (error) return noop(state, error);
+  if (Date.now() - state.turnStartedAt < 30_000) {
+    return noop(state, 'Espera al menos 30 segundos para pasar el turno.');
+  }
+
+  let working = structuredClone(state);
+  const events: string[] = [];
+
+  if (working.turnPhase === 'draw') {
+    const source = working.drawPile.length > 0 ? 'draw' : 'burro';
+    const drawn = drawCard(working, playerId, source);
+    if (!drawn.ok) return noop(state, drawn.error ?? 'No se pudo robar.');
+    working = drawn.state;
+    events.push(...(drawn.events ?? []));
+  }
+
+  const player = working.players.find((p) => p.id === playerId)!;
+  if (player.hand.length === 0) {
+    const closed = closeRound(working, playerId);
+    return { ok: closed.ok, state: closed.state, events: [...events, ...(closed.events ?? [])] };
+  }
+
+  const discard = [...player.hand].sort(
+    (a, b) =>
+      getCardPoints(b, working.roundNumber as Rank) - getCardPoints(a, working.roundNumber as Rank)
+  )[0];
+  const result = discardCard(working, playerId, discard.id);
+  if (!result.ok) return noop(state, result.error ?? 'No se pudo botar.');
+  return { ok: true, state: result.state, events: [...events, ...(result.events ?? []), 'AUTO_PASS'] };
 }
 
 export function applyAction(
@@ -305,6 +364,8 @@ export function applyAction(
       return discardCard(state, playerId, action.cardId);
     case 'CLOSE':
       return closeRound(state, playerId);
+    case 'AUTO_PASS':
+      return autoPass(state, playerId);
   }
 }
 
