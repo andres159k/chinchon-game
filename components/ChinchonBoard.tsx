@@ -27,7 +27,6 @@ interface ChinchonBoardProps {
   onOpenScoreTable: () => void;
   onOpenSettings: () => void;
   elapsedMs: number;
-  onAutoPass: () => void;
 }
 
 export function ChinchonBoard({
@@ -42,7 +41,6 @@ export function ChinchonBoard({
   onOpenScoreTable,
   onOpenSettings,
   elapsedMs,
-  onAutoPass,
 }: ChinchonBoardProps) {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [orderedHand, setOrderedHand] = useState<Card[]>(me.hand);
@@ -93,7 +91,34 @@ export function ChinchonBoard({
     setOrderedHand(sorted);
   };
 
-  // Drag and drop manual de cartas
+  // Mover carta manualmente a la izquierda o derecha (ideal para móvil / touch)
+  const moveCardLeft = (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    setOrderedHand((prev) => {
+      const idx = prev.findIndex((c) => c.id === id);
+      if (idx <= 0) return prev;
+      const next = [...prev];
+      const temp = next[idx - 1];
+      next[idx - 1] = next[idx];
+      next[idx] = temp;
+      return next;
+    });
+  };
+
+  const moveCardRight = (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    setOrderedHand((prev) => {
+      const idx = prev.findIndex((c) => c.id === id);
+      if (idx === -1 || idx >= prev.length - 1) return prev;
+      const next = [...prev];
+      const temp = next[idx + 1];
+      next[idx + 1] = next[idx];
+      next[idx] = temp;
+      return next;
+    });
+  };
+
+  // Drag and drop HTML5 (desktop)
   const handleDragStart = (id: string) => {
     setDraggedCardId(id);
   };
@@ -110,6 +135,26 @@ export function ChinchonBoard({
       next.splice(toIdx, 0, moved);
       return next;
     });
+  };
+
+  // Touch drag para móviles (Android / iOS)
+  const handleTouchMove = (e: React.TouchEvent, cardId: string) => {
+    const touch = e.touches[0];
+    if (!touch) return;
+    const elem = document.elementFromPoint(touch.clientX, touch.clientY);
+    const targetCardElem = elem?.closest('[data-card-id]');
+    const targetId = targetCardElem?.getAttribute('data-card-id');
+    if (targetId && targetId !== cardId) {
+      setOrderedHand((prev) => {
+        const fromIdx = prev.findIndex((c) => c.id === cardId);
+        const toIdx = prev.findIndex((c) => c.id === targetId);
+        if (fromIdx === -1 || toIdx === -1) return prev;
+        const next = [...prev];
+        const [moved] = next.splice(fromIdx, 1);
+        next.splice(toIdx, 0, moved);
+        return next;
+      });
+    }
   };
 
   // Análisis inteligente de la selección
@@ -136,8 +181,12 @@ export function ChinchonBoard({
 
   // Clases según accesibilidad
   const contrastClass = settings.highContrast ? 'bg-black/90 border-amber-400' : '';
-  const textScale = settings.largeText ? 'text-base' : 'text-xs';
   const buttonPad = settings.largeButtons ? 'py-3 px-5 text-sm' : 'py-1.5 px-3 text-xs';
+
+  // Espaciado negativo adaptativo según el número de cartas para que no se apiñen en móvil
+  const cardCount = orderedHand.length;
+  const negativeMargin =
+    cardCount <= 7 ? '-ml-2' : cardCount <= 10 ? '-ml-5' : cardCount <= 14 ? '-ml-7' : '-ml-9';
 
   return (
     <div
@@ -222,12 +271,20 @@ export function ChinchonBoard({
             >
               {game.burroTop ? (
                 <>
-                  <div className="text-left text-xs font-black leading-none">
-                    {game.burroTop.isMono
-                      ? 'MONO'
-                      : rankLabel(game.burroTop.rank as Rank)}
+                  <div className="flex items-center justify-start text-xs font-black leading-none gap-0.5">
+                    <span>
+                      {game.burroTop.isMono
+                        ? 'MONO'
+                        : rankLabel(game.burroTop.rank as Rank)}
+                    </span>
                     {game.burroTop.suit && (
-                      <span className="ml-0.5 text-xs">
+                      <span
+                        className={`text-sm ${
+                          game.burroTop.suit === 'hearts' || game.burroTop.suit === 'diamonds'
+                            ? 'text-rose-600'
+                            : 'text-stone-900'
+                        }`}
+                      >
                         {SUIT_SYMBOL[game.burroTop.suit]}
                       </span>
                     )}
@@ -300,15 +357,24 @@ export function ChinchonBoard({
                       return (
                         <span
                           key={c.id}
-                          className={`rounded px-1 text-xs font-black ${
+                          className={`rounded px-1 text-xs font-black flex items-center gap-0.5 ${
                             wild
                               ? 'bg-amber-400 text-stone-950 shadow-inner'
                               : 'bg-white/80 text-stone-900'
                           }`}
                         >
-                          {c.isMono
-                            ? 'MONO'
-                            : `${rankLabel(c.rank as Rank)}${c.suit ? SUIT_SYMBOL[c.suit] : ''}`}
+                          <span>{c.isMono ? 'MONO' : rankLabel(c.rank as Rank)}</span>
+                          {c.suit && (
+                            <span
+                              className={
+                                c.suit === 'hearts' || c.suit === 'diamonds'
+                                  ? 'text-rose-600'
+                                  : 'text-stone-900'
+                              }
+                            >
+                              {SUIT_SYMBOL[c.suit]}
+                            </span>
+                          )}
                         </span>
                       );
                     })}
@@ -355,9 +421,9 @@ export function ChinchonBoard({
             </button>
           </div>
 
-          {/* Botón único inteligente de Bajar y Botar */}
+          {/* Acciones de juego: Bajar y Botar al burro (única vía para pasar turno) */}
           <div className="flex items-center gap-2">
-            {isPlayPhase && (
+            {isPlayPhase ? (
               <>
                 <button
                   type="button"
@@ -383,29 +449,22 @@ export function ChinchonBoard({
                   }}
                   className={`rounded-xl font-extrabold shadow-lg transition cursor-pointer ${buttonPad} ${
                     selectedCards.length === 1
-                      ? 'bg-rose-600 text-white hover:bg-rose-500'
+                      ? 'bg-rose-600 text-white hover:bg-rose-500 ring-2 ring-rose-400'
                       : 'bg-emerald-900 text-emerald-400/50 cursor-not-allowed'
                   }`}
                 >
-                  Botar al burro
+                  {selectedCards.length === 1 ? 'Botar al burro y pasar turno' : 'Botar al burro'}
                 </button>
               </>
-            )}
-
-            {/* Paso automático si jugador bloqueado (> 30s) */}
-            {isMyTurn && elapsedMs >= 30000 && (
-              <button
-                type="button"
-                onClick={onAutoPass}
-                className="rounded-xl bg-rose-700 px-3 py-1.5 text-xs font-black text-white animate-bounce cursor-pointer"
-              >
-                ⏳ Pasar turno
-              </button>
-            )}
+            ) : isDrawPhase ? (
+              <span className="text-xs text-amber-300 font-bold animate-pulse">
+                👆 Roba una carta del mazo o del burro
+              </span>
+            ) : null}
           </div>
         </div>
 
-        {/* MANO DEL JUGADOR (CON ARRASTRE Y COMADÍN DORADO) */}
+        {/* MANO DEL JUGADOR: PALO Y NÚMERO VISIBLES A LA IZQUIERDA Y ARRASTRE TÁCTIL */}
         <div className="flex w-full items-end justify-center overflow-x-auto py-2 px-1">
           {orderedHand.map((card, idx) => {
             const isSelected = selectedIds.includes(card.id);
@@ -413,29 +472,54 @@ export function ChinchonBoard({
             const canRescue = rescueCardIds.has(card.id);
 
             return (
-              <button
+              <div
                 key={card.id}
-                type="button"
+                data-card-id={card.id}
                 draggable
                 onDragStart={() => handleDragStart(card.id)}
                 onDragOver={(e) => handleDragOver(e, card.id)}
+                onTouchMove={(e) => handleTouchMove(e, card.id)}
                 onClick={() => toggleCard(card.id)}
-                style={{ marginLeft: idx === 0 ? 0 : '-16px' }}
-                className={`flex h-28 w-18 shrink-0 flex-col justify-between rounded-xl border-2 p-1.5 text-left font-black shadow-xl transition-all cursor-pointer ${
+                className={`relative flex h-28 w-18 shrink-0 flex-col justify-between rounded-xl border-2 p-1 text-left font-black shadow-xl transition-all cursor-pointer ${
+                  idx === 0 ? '' : negativeMargin
+                } ${
                   wild
                     ? 'border-amber-400 bg-gradient-to-b from-amber-100 to-amber-300 text-stone-950 ring-2 ring-amber-400/50'
                     : 'border-stone-300 bg-white text-stone-900'
                 } ${
                   isSelected
-                    ? '-translate-y-5 ring-4 ring-amber-400 z-20 scale-105'
+                    ? '-translate-y-5 ring-4 ring-amber-400 z-30 scale-105'
                     : 'hover:-translate-y-1 z-10'
                 } ${canRescue ? 'ring-4 ring-amber-300 animate-pulse' : ''}`}
               >
-                <div className="flex items-center justify-between text-xs leading-none">
-                  <span>{card.isMono ? 'MONO' : rankLabel(card.rank as Rank)}</span>
+                {/* Flechas pequeñas para mover manualmente si está seleccionada (ayuda móvil) */}
+                {isSelected && (
+                  <div className="absolute -top-3 left-0 right-0 flex justify-between px-1 z-40">
+                    <button
+                      type="button"
+                      onClick={(e) => moveCardLeft(card.id, e)}
+                      className="h-4 w-4 rounded-full bg-amber-400 text-stone-950 text-[10px] font-black flex items-center justify-center shadow"
+                    >
+                      ◀
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => moveCardRight(card.id, e)}
+                      className="h-4 w-4 rounded-full bg-amber-400 text-stone-950 text-[10px] font-black flex items-center justify-center shadow"
+                    >
+                      ▶
+                    </button>
+                  </div>
+                )}
+
+                {/* ESQUINA SUPERIOR IZQUIERDA: PALO Y RANGO JUNTOS (NUNCA QUEDAN TAPADOS AL SOLAPAR) */}
+                <div className="flex flex-col items-start leading-none pl-0.5 pt-0.5">
+                  <span className="text-sm font-black">
+                    {card.isMono ? 'M' : rankLabel(card.rank as Rank)}
+                  </span>
                   {card.suit && (
                     <span
-                      className={`text-sm ${
+                      className={`text-base font-black ${
                         card.suit === 'hearts' || card.suit === 'diamonds'
                           ? 'text-rose-600'
                           : 'text-stone-900'
@@ -446,6 +530,7 @@ export function ChinchonBoard({
                   )}
                 </div>
 
+                {/* CENTRO: IDENTIFICADOR COMODÍN O RESCATE */}
                 <div className="text-center text-[9px] uppercase tracking-tighter">
                   {wild ? (
                     <span className="rounded bg-amber-400 px-1 py-0.5 text-[8px] font-black text-stone-950">
@@ -458,13 +543,14 @@ export function ChinchonBoard({
                   ) : null}
                 </div>
 
-                <div className="flex items-center justify-between text-xs leading-none">
+                {/* ABAJO: PUNTAJE Y VALOR */}
+                <div className="flex items-center justify-between text-[11px] leading-none px-0.5">
                   <span className="text-[9px] text-stone-500 font-bold">
                     {wild ? '25p' : card.isMono ? '25p' : ''}
                   </span>
                   <span>{card.isMono ? 'MONO' : rankLabel(card.rank as Rank)}</span>
                 </div>
-              </button>
+              </div>
             );
           })}
         </div>

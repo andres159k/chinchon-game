@@ -261,7 +261,6 @@ export default function MesaPage() {
         onOpenScoreTable={() => setScoreOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
         elapsedMs={elapsedMs}
-        onAutoPass={() => void run({ type: 'AUTO_PASS' })}
       />
 
       {pending && (
