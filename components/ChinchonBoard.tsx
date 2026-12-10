@@ -45,6 +45,7 @@ export function ChinchonBoard({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [orderedHand, setOrderedHand] = useState<Card[]>(me.hand);
   const [draggedCardId, setDraggedCardId] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
 
   // Sincronizar orderedHand con me.hand preservando reordenamientos
   useEffect(() => {
@@ -183,10 +184,96 @@ export function ChinchonBoard({
   const contrastClass = settings.highContrast ? 'bg-black/90 border-amber-400' : '';
   const buttonPad = settings.largeButtons ? 'py-3 px-5 text-sm' : 'py-1.5 px-3 text-xs';
 
-  // Espaciado negativo adaptativo según el número de cartas para que no se apiñen en móvil
   const cardCount = orderedHand.length;
-  const negativeMargin =
-    cardCount <= 7 ? '-ml-2' : cardCount <= 10 ? '-ml-5' : cardCount <= 14 ? '-ml-7' : '-ml-9';
+
+  const renderHandCard = (card: Card, overlap: boolean, large = false) => {
+    const isSelected = selectedIds.includes(card.id);
+    const wild = isWild(card, game.wildRank);
+    const canRescue = rescueCardIds.has(card.id);
+    const size = large ? 'h-28 w-20' : 'h-20 w-12';
+    const suitSize = large ? 'text-base' : 'text-sm';
+    const labelSize = large ? 'text-[9px]' : 'text-[8px]';
+
+    return (
+      <div
+        key={card.id}
+        data-card-id={card.id}
+        draggable
+        onDragStart={() => handleDragStart(card.id)}
+        onDragOver={(e) => handleDragOver(e, card.id)}
+        onTouchMove={(e) => handleTouchMove(e, card.id)}
+        onClick={() => toggleCard(card.id)}
+        className={`relative flex ${size} shrink-0 flex-col justify-between rounded-xl border-2 p-1 text-left font-black shadow-xl transition-all cursor-pointer ${
+          overlap ? (cardCount > 12 ? '-ml-3' : '-ml-2') : ''
+        } ${
+          wild
+            ? 'border-amber-400 bg-gradient-to-b from-amber-100 to-amber-300 text-stone-950 ring-2 ring-amber-400/50'
+            : 'border-stone-300 bg-white text-stone-900'
+        } ${
+          isSelected
+            ? '-translate-y-3 ring-4 ring-amber-400 z-30 scale-105'
+            : 'hover:-translate-y-1 z-10'
+        } ${canRescue ? 'ring-4 ring-amber-300 animate-pulse' : ''}`}
+      >
+        {isSelected && (
+          <div className="absolute -top-4 left-0 right-0 flex justify-between px-0.5 z-40">
+            <button
+              type="button"
+              onClick={(e) => moveCardLeft(card.id, e)}
+              className="h-5 w-5 rounded-full bg-amber-400 text-stone-950 text-[10px] font-black flex items-center justify-center shadow"
+            >
+              ◀
+            </button>
+            <button
+              type="button"
+              onClick={(e) => moveCardRight(card.id, e)}
+              className="h-5 w-5 rounded-full bg-amber-400 text-stone-950 text-[10px] font-black flex items-center justify-center shadow"
+            >
+              ▶
+            </button>
+          </div>
+        )}
+
+        <div className="flex flex-col items-start leading-none pl-0.5 pt-0.5">
+          <span className={`${large ? 'text-sm' : 'text-xs'} font-black`}>
+            {card.isMono ? 'M' : rankLabel(card.rank as Rank)}
+          </span>
+          {card.suit && (
+            <span
+              className={`${suitSize} font-black ${
+                card.suit === 'hearts' || card.suit === 'diamonds'
+                  ? 'text-rose-600'
+                  : 'text-stone-900'
+              }`}
+            >
+              {SUIT_SYMBOL[card.suit]}
+            </span>
+          )}
+        </div>
+
+        <div className="text-center uppercase tracking-tighter">
+          {wild ? (
+            <span className={`rounded bg-amber-400 px-0.5 ${labelSize} font-black text-stone-950`}>
+              COMODÍN
+            </span>
+          ) : canRescue ? (
+            <span className={`rounded bg-emerald-500 text-white px-0.5 ${labelSize} font-black`}>
+              RESCATA
+            </span>
+          ) : null}
+        </div>
+
+        <div className="flex items-center justify-between text-[9px] leading-none px-0.5">
+          <span className="text-stone-500 font-bold">{wild || card.isMono ? '25p' : ''}</span>
+          <span>{card.isMono ? 'MONO' : rankLabel(card.rank as Rank)}</span>
+        </div>
+      </div>
+    );
+  };
+
+  const multiRow = cardCount > 8;
+  const firstRow = multiRow ? orderedHand.slice(0, Math.ceil(cardCount / 2)) : orderedHand;
+  const secondRow = multiRow ? orderedHand.slice(Math.ceil(cardCount / 2)) : [];
 
   return (
     <div
@@ -419,6 +506,13 @@ export function ChinchonBoard({
             >
               Por número
             </button>
+            <button
+              type="button"
+              onClick={() => setExpanded(true)}
+              className="rounded-lg bg-amber-400/20 border border-amber-400/50 px-2 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-400/30 cursor-pointer"
+            >
+              🔍 Expandir
+            </button>
           </div>
 
           {/* Acciones de juego: Bajar y Botar al burro (única vía para pasar turno) */}
@@ -464,97 +558,44 @@ export function ChinchonBoard({
           </div>
         </div>
 
-        {/* MANO DEL JUGADOR: PALO Y NÚMERO VISIBLES A LA IZQUIERDA Y ARRASTRE TÁCTIL */}
-        <div className="flex w-full items-end justify-center overflow-x-auto py-2 px-1">
-          {orderedHand.map((card, idx) => {
-            const isSelected = selectedIds.includes(card.id);
-            const wild = isWild(card, game.wildRank);
-            const canRescue = rescueCardIds.has(card.id);
-
-            return (
-              <div
-                key={card.id}
-                data-card-id={card.id}
-                draggable
-                onDragStart={() => handleDragStart(card.id)}
-                onDragOver={(e) => handleDragOver(e, card.id)}
-                onTouchMove={(e) => handleTouchMove(e, card.id)}
-                onClick={() => toggleCard(card.id)}
-                className={`relative flex h-28 w-18 shrink-0 flex-col justify-between rounded-xl border-2 p-1 text-left font-black shadow-xl transition-all cursor-pointer ${
-                  idx === 0 ? '' : negativeMargin
-                } ${
-                  wild
-                    ? 'border-amber-400 bg-gradient-to-b from-amber-100 to-amber-300 text-stone-950 ring-2 ring-amber-400/50'
-                    : 'border-stone-300 bg-white text-stone-900'
-                } ${
-                  isSelected
-                    ? '-translate-y-5 ring-4 ring-amber-400 z-30 scale-105'
-                    : 'hover:-translate-y-1 z-10'
-                } ${canRescue ? 'ring-4 ring-amber-300 animate-pulse' : ''}`}
-              >
-                {/* Flechas pequeñas para mover manualmente si está seleccionada (ayuda móvil) */}
-                {isSelected && (
-                  <div className="absolute -top-3 left-0 right-0 flex justify-between px-1 z-40">
-                    <button
-                      type="button"
-                      onClick={(e) => moveCardLeft(card.id, e)}
-                      className="h-4 w-4 rounded-full bg-amber-400 text-stone-950 text-[10px] font-black flex items-center justify-center shadow"
-                    >
-                      ◀
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(e) => moveCardRight(card.id, e)}
-                      className="h-4 w-4 rounded-full bg-amber-400 text-stone-950 text-[10px] font-black flex items-center justify-center shadow"
-                    >
-                      ▶
-                    </button>
-                  </div>
-                )}
-
-                {/* ESQUINA SUPERIOR IZQUIERDA: PALO Y RANGO JUNTOS (NUNCA QUEDAN TAPADOS AL SOLAPAR) */}
-                <div className="flex flex-col items-start leading-none pl-0.5 pt-0.5">
-                  <span className="text-sm font-black">
-                    {card.isMono ? 'M' : rankLabel(card.rank as Rank)}
-                  </span>
-                  {card.suit && (
-                    <span
-                      className={`text-base font-black ${
-                        card.suit === 'hearts' || card.suit === 'diamonds'
-                          ? 'text-rose-600'
-                          : 'text-stone-900'
-                      }`}
-                    >
-                      {SUIT_SYMBOL[card.suit]}
-                    </span>
-                  )}
-                </div>
-
-                {/* CENTRO: IDENTIFICADOR COMODÍN O RESCATE */}
-                <div className="text-center text-[9px] uppercase tracking-tighter">
-                  {wild ? (
-                    <span className="rounded bg-amber-400 px-1 py-0.5 text-[8px] font-black text-stone-950">
-                      COMODÍN
-                    </span>
-                  ) : canRescue ? (
-                    <span className="rounded bg-emerald-500 text-white px-1 py-0.5 text-[8px] font-black">
-                      RESCATA
-                    </span>
-                  ) : null}
-                </div>
-
-                {/* ABAJO: PUNTAJE Y VALOR */}
-                <div className="flex items-center justify-between text-[11px] leading-none px-0.5">
-                  <span className="text-[9px] text-stone-500 font-bold">
-                    {wild ? '25p' : card.isMono ? '25p' : ''}
-                  </span>
-                  <span>{card.isMono ? 'MONO' : rankLabel(card.rank as Rank)}</span>
-                </div>
-              </div>
-            );
-          })}
+        {/* MANO DEL JUGADOR: 1 fila (≤8 cartas) o 2 filas (>8) SIN SCROLL HORIZONTAL */}
+        <div className="flex w-full flex-col items-center justify-center py-1 px-1 overflow-hidden">
+          <div className="flex w-full items-end justify-center">
+            {firstRow.map((card, idx) => renderHandCard(card, idx > 0))}
+          </div>
+          {multiRow && (
+            <div className="mt-1 flex w-full items-end justify-center">
+              {secondRow.map((card, idx) => renderHandCard(card, idx > 0))}
+            </div>
+          )}
         </div>
       </section>
+
+      {/* VISTA AMPLIADA DE LA MANO (todas las cartas en varias filas, ideal para móvil) */}
+      {expanded && (
+        <div className="fixed inset-0 z-40 flex flex-col bg-emerald-950 p-3 text-stone-100">
+          <div className="flex items-center justify-between border-b border-emerald-800 pb-2">
+            <h2 className="text-sm font-black text-amber-300">
+              Tu mano · {cardCount} cartas
+            </h2>
+            <button
+              type="button"
+              onClick={() => setExpanded(false)}
+              className="rounded-lg bg-emerald-800 px-3 py-1.5 text-xs font-bold text-white"
+            >
+              ✕ Cerrar
+            </button>
+          </div>
+
+          <div className="mt-2 flex flex-1 flex-wrap content-start justify-center gap-2 overflow-y-auto pb-2">
+            {orderedHand.map((card) => renderHandCard(card, false, true))}
+          </div>
+
+          <div className="border-t border-emerald-800 pt-2 text-center text-[11px] text-emerald-300/80">
+            Toca una carta para seleccionarla · Arrastra con el dedo para ordenar · Usa ◀ ▶ si lo prefieres
+          </div>
+        </div>
+      )}
     </div>
   );
 }
