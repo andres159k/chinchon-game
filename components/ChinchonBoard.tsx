@@ -211,23 +211,23 @@ export function ChinchonBoard({
             : 'border-stone-300 bg-white text-stone-900'
         } ${
           isSelected
-            ? '-translate-y-3 ring-4 ring-amber-400 z-30 scale-105'
-            : 'hover:-translate-y-1 z-10'
-        } ${canRescue ? 'ring-4 ring-amber-300 animate-pulse' : ''}`}
+            ? 'translate-y-1 ring-2 ring-amber-400 brightness-110'
+            : 'hover:-translate-y-0.5 z-10'
+        } ${canRescue ? 'ring-2 ring-emerald-300 animate-pulse' : ''}`}
       >
-        {isSelected && (
-          <div className="absolute -top-4 left-0 right-0 flex justify-between px-0.5 z-40">
+        {isSelected && large && (
+          <div className="absolute top-1 right-1 flex gap-0.5 z-40">
             <button
               type="button"
               onClick={(e) => moveCardLeft(card.id, e)}
-              className="h-5 w-5 rounded-full bg-amber-400 text-stone-950 text-[10px] font-black flex items-center justify-center shadow"
+              className="h-4 w-4 rounded-full bg-amber-400/90 text-stone-950 text-[9px] font-black flex items-center justify-center shadow"
             >
               ◀
             </button>
             <button
               type="button"
               onClick={(e) => moveCardRight(card.id, e)}
-              className="h-5 w-5 rounded-full bg-amber-400 text-stone-950 text-[10px] font-black flex items-center justify-center shadow"
+              className="h-4 w-4 rounded-full bg-amber-400/90 text-stone-950 text-[9px] font-black flex items-center justify-center shadow"
             >
               ▶
             </button>
@@ -254,11 +254,11 @@ export function ChinchonBoard({
         <div className="text-center uppercase tracking-tighter">
           {wild ? (
             <span className={`rounded bg-amber-400 px-0.5 ${labelSize} font-black text-stone-950`}>
-              COMODÍN
+              {large ? 'COMODÍN' : '★'}
             </span>
           ) : canRescue ? (
             <span className={`rounded bg-emerald-500 text-white px-0.5 ${labelSize} font-black`}>
-              RESCATA
+              {large ? 'RESCATA' : '↔'}
             </span>
           ) : null}
         </div>
