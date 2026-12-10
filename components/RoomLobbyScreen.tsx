@@ -275,8 +275,10 @@ export function RoomLobbyScreen({
                   min={5}
                   max={20}
                   aria-label="Cantidad personalizada de cartas"
-                  value={cardsPerHand}
+                  placeholder="Otro"
+                  value={[7, 13, 15].includes(cardsPerHand) ? '' : cardsPerHand}
                   onChange={(e) => {
+                    if (e.target.value === '') return;
                     const val = Number(e.target.value);
                     if (!Number.isNaN(val)) {
                       setCardsPerHand(Math.min(20, Math.max(5, val)));
