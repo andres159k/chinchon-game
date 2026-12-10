@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import type { GameView } from '@/lib/chinchon-engine/types';
 import { soundEngine } from '@/lib/sound-effects';
+import { rankLabel } from '@/lib/chinchon-engine/validation';
 
 interface TopHudProps {
   game: GameView;
@@ -63,6 +64,10 @@ export function TopHud({
 
           <span className="text-emerald-100/90">
             Mano: <strong className="text-white">{starterName}</strong>
+          </span>
+
+          <span className="rounded-md bg-amber-400/15 px-2 py-0.5 text-[10px] font-bold text-amber-300">
+            Comodín: {rankLabel(game.wildRank)}
           </span>
 
           <span className="text-emerald-100/90 hidden sm:inline">

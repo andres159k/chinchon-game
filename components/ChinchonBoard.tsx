@@ -325,8 +325,8 @@ export function ChinchonBoard({
 
         {/* Notificación de Oportunidad Menos 10 */}
         {isMenos10Candidate && (
-          <div className="rounded-full bg-rose-600/90 border border-rose-300 px-4 py-1 text-center font-extrabold text-white text-xs shadow-lg animate-pulse">
-            🔥 ¡OPORTUNIDAD DE MENOS 10! Baja todas tus cartas y bota una al burro
+          <div className="rounded-full bg-rose-600/90 border border-rose-300 px-3 py-1 text-center font-extrabold text-white text-[11px] shadow-lg animate-pulse">
+            🔥 ¡MENOS 10 DISPONIBLE! Baja todo y bota una al burro
           </div>
         )}
 
@@ -487,9 +487,9 @@ export function ChinchonBoard({
           <div className="w-full max-w-xl text-left bg-emerald-950/80 rounded-xl px-2.5 py-1 border border-emerald-800/50 mt-1 overflow-hidden">
             {game.eventLog.slice(-2).map((entry, idx) => (
               <div key={idx} className="text-[10px] text-emerald-200/90 truncate">
-                <span className="text-amber-300/80 mr-1.5 font-mono">
+                <span className="text-amber-300/80 mr-2 font-mono">
                   {new Date(entry.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                </span>
+                </span>{' '}
                 {entry.text}
               </div>
             ))}
