@@ -234,8 +234,16 @@ export function ChinchonBoard({
           </div>
         )}
 
+        {isSelected && (
+          <span className="absolute left-0 top-0 bottom-0 w-1 rounded-l-xl bg-amber-500" />
+        )}
+
         <div className="flex flex-col items-start leading-none pl-0.5 pt-0.5">
-          <span className={`${large ? 'text-sm' : 'text-xs'} font-black`}>
+          <span
+            className={`${large ? 'text-sm' : 'text-xs'} font-black ${
+              isSelected ? 'bg-amber-400 text-stone-950 rounded px-0.5' : ''
+            }`}
+          >
             {card.isMono ? 'M' : rankLabel(card.rank as Rank)}
           </span>
           {card.suit && (
@@ -263,10 +271,12 @@ export function ChinchonBoard({
           ) : null}
         </div>
 
-        <div className="flex items-center justify-between text-[9px] leading-none px-0.5">
-          <span className="text-stone-500 font-bold">{wild || card.isMono ? '25p' : ''}</span>
-          <span>{card.isMono ? 'MONO' : rankLabel(card.rank as Rank)}</span>
-        </div>
+        {large && (
+          <div className="flex items-center justify-between text-[9px] leading-none px-0.5">
+            <span className="text-stone-500 font-bold">{wild || card.isMono ? '25p' : ''}</span>
+            <span>{card.isMono ? 'MONO' : rankLabel(card.rank as Rank)}</span>
+          </div>
+        )}
       </div>
     );
   };
@@ -409,8 +419,8 @@ export function ChinchonBoard({
           </div>
           <div className="flex max-h-32 w-full flex-wrap items-center justify-center gap-2 overflow-y-auto rounded-2xl bg-emerald-900/30 p-2 border border-emerald-800/60">
             {game.tableMelds.length === 0 ? (
-              <span className="text-xs text-emerald-300/60 italic py-2">
-                Aún no hay combinaciones bajadas en esta ronda
+              <span className="text-[11px] text-emerald-300/60 italic py-0.5">
+                Aún no hay bajadas en la mesa
               </span>
             ) : (
               game.tableMelds.map((meld) => {
@@ -474,8 +484,8 @@ export function ChinchonBoard({
 
         {/* REGISTRO DE EVENTOS COMPARTIDO */}
         {game.eventLog.length > 0 && (
-          <div className="w-full max-w-xl text-left bg-emerald-950/80 rounded-xl px-2.5 py-1 border border-emerald-800/50 mt-1 max-h-12 overflow-y-auto">
-            {game.eventLog.slice(-3).map((entry, idx) => (
+          <div className="w-full max-w-xl text-left bg-emerald-950/80 rounded-xl px-2.5 py-1 border border-emerald-800/50 mt-1 overflow-hidden">
+            {game.eventLog.slice(-2).map((entry, idx) => (
               <div key={idx} className="text-[10px] text-emerald-200/90 truncate">
                 <span className="text-amber-300/80 mr-1.5 font-mono">
                   {new Date(entry.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
